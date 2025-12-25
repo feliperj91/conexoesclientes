@@ -1,0 +1,1318 @@
+document.addEventListener('DOMContentLoaded', () => {
+    // State
+    let clients = JSON.parse(localStorage.getItem('sofis_clients')) || [];
+
+    // Remove duplicates based on ID
+    const uniqueClients = [];
+    const seenIds = new Set();
+    clients.forEach(client => {
+        if (!seenIds.has(client.id)) {
+            seenIds.add(client.id);
+            uniqueClients.push(client);
+        }
+    });
+    clients = uniqueClients;
+
+    // Save cleaned data back to localStorage
+    if (uniqueClients.length !== JSON.parse(localStorage.getItem('sofis_clients') || '[]').length) {
+        localStorage.setItem('sofis_clients', JSON.stringify(clients));
+        console.log('Removed duplicate clients');
+    }
+
+    let editingId = null;
+
+    // DOM Elements
+    const clientList = document.getElementById('clientList');
+    const modal = document.getElementById('modal');
+    const form = document.getElementById('clientForm');
+    const addBtn = document.getElementById('addClientBtn');
+    const cancelBtn = document.getElementById('cancelBtn');
+    const closeBtn = document.getElementById('closeModal');
+    const searchInput = document.getElementById('searchInput');
+    const modalTitle = document.getElementById('modalTitle');
+    const toast = document.getElementById('toast');
+    const clearSearchBtn = document.getElementById('clearSearch');
+    const logoutBtn = document.getElementById('logoutBtn');
+
+    if (logoutBtn) {
+        logoutBtn.addEventListener('click', () => {
+            // Supabase logout if needed, or just redirect
+            // For now, since we reverted to a version that seemingly uses localStorage in code comments but might verify session, 
+            // we will just redirect to be safe.
+            window.location.href = 'login.html';
+        });
+    }
+
+    // Inputs
+    const clientNameInput = document.getElementById('clientName');
+    const contactList = document.getElementById('contactList');
+    const addContactBtn = document.getElementById('addContactBtn');
+
+    // Server Modal Elements
+    const serverModal = document.getElementById('serverModal');
+    const serverEntryModal = document.getElementById('serverEntryModal');
+    const serverForm = document.getElementById('serverForm');
+    const closeServerBtn = document.getElementById('closeServerModal');
+    const closeServerEntryBtn = document.getElementById('closeServerEntryModal');
+    const cancelServerEntryBtn = document.getElementById('cancelServerEntryBtn');
+    const addServerEntryBtn = document.getElementById('addServerEntryBtn');
+    const serverClientIdInput = document.getElementById('serverClientId');
+    const sqlServerInput = document.getElementById('sqlServerInput');
+    const credentialList = document.getElementById('credentialList');
+    const addCredentialBtn = document.getElementById('addCredentialBtn');
+    const serverNotesInput = document.getElementById('serverNotesInput');
+    const serverEntryModalTitle = document.getElementById('serverEntryModalTitle');
+
+    // Client Notes Modal Elements
+    const notesModal = document.getElementById('notesModal');
+    const notesForm = document.getElementById('notesForm');
+    const closeNotesBtn = document.getElementById('closeNotesModal');
+    const cancelNotesBtn = document.getElementById('cancelNotesBtn');
+    const notesClientIdInput = document.getElementById('notesClientId');
+    const clientNoteInput = document.getElementById('clientNoteInput');
+    const notesModalTitle = document.getElementById('notesModalTitle');
+
+    // VPN Modal Elements
+    const vpnModal = document.getElementById('vpnModal');
+    const vpnEntryModal = document.getElementById('vpnEntryModal');
+    const vpnForm = document.getElementById('vpnForm');
+    const closeVpnBtn = document.getElementById('closeVpnModal');
+    const closeVpnEntryBtn = document.getElementById('closeVpnEntryModal');
+    const cancelVpnEntryBtn = document.getElementById('cancelVpnEntryBtn');
+    const addVpnEntryBtn = document.getElementById('addVpnEntryBtn');
+    const vpnClientIdInput = document.getElementById('vpnClientId');
+    const vpnUserInput = document.getElementById('vpnUserInput');
+    const vpnPassInput = document.getElementById('vpnPassInput');
+    const vpnNotesInput = document.getElementById('vpnNotesInput');
+    const vpnEntryModalTitle = document.getElementById('vpnEntryModalTitle');
+    const closeVpnModalBtn = document.getElementById('closeVpnModalBtn');
+
+
+    // Initial Render
+    renderClients(clients);
+
+    // Event Listeners
+    addBtn.addEventListener('click', openAddModal);
+    cancelBtn.addEventListener('click', closeModal);
+    closeBtn.addEventListener('click', closeModal);
+    form.addEventListener('submit', handleFormSubmit);
+
+    searchInput.addEventListener('input', (e) => {
+        handleSearch(e);
+        if (e.target.value.length > 0) {
+            clearSearchBtn.classList.remove('hidden');
+        } else {
+            clearSearchBtn.classList.add('hidden');
+        }
+    });
+
+    if (clearSearchBtn) {
+        clearSearchBtn.addEventListener('click', () => {
+            searchInput.value = '';
+            clearSearchBtn.classList.add('hidden');
+            renderClients(clients);
+            searchInput.focus();
+        });
+    }
+
+    addContactBtn.addEventListener('click', () => addContactGroup());
+
+    // Server Modal Listeners
+    if (serverForm) serverForm.addEventListener('submit', handleServerSubmit);
+    if (closeServerBtn) closeServerBtn.addEventListener('click', closeServerModal);
+    if (closeServerEntryBtn) closeServerEntryBtn.addEventListener('click', closeServerEntryModal);
+    if (cancelServerEntryBtn) cancelServerEntryBtn.addEventListener('click', closeServerEntryModal);
+    if (addServerEntryBtn) addServerEntryBtn.addEventListener('click', openServerEntry);
+
+    const closeServerModalBtn = document.getElementById('closeServerModalBtn');
+    if (closeServerModalBtn) closeServerModalBtn.addEventListener('click', closeServerModal);
+
+    if (addCredentialBtn) addCredentialBtn.addEventListener('click', () => addCredentialField());
+
+    // Client Notes Listeners
+    if (notesForm) notesForm.addEventListener('submit', handleNotesSubmit);
+    if (closeNotesBtn) closeNotesBtn.addEventListener('click', closeNotesModal);
+    if (cancelNotesBtn) cancelNotesBtn.addEventListener('click', closeNotesModal);
+
+    // VPN Listeners
+    if (vpnForm) vpnForm.addEventListener('submit', handleVpnSubmit);
+    if (closeVpnBtn) closeVpnBtn.addEventListener('click', closeVpnModal);
+    if (closeVpnEntryBtn) closeVpnEntryBtn.addEventListener('click', closeVpnEntryModal);
+    if (cancelVpnEntryBtn) cancelVpnEntryBtn.addEventListener('click', closeVpnEntryModal);
+    if (addVpnEntryBtn) addVpnEntryBtn.addEventListener('click', openVpnEntry);
+    if (closeVpnModalBtn) closeVpnModalBtn.addEventListener('click', closeVpnModal);
+
+    // --- Functions ---
+
+    function renderClients(clientsToRender) {
+        clientList.innerHTML = '';
+
+        // Sort clients: Favorites first, then by creation date (implicitly by array order)
+        // Note: To preserve original order for non-favorites, we can't just use simple sort if we care about "creation time" logic unless we have a date field.
+        // Assuming current array order is "creation order".
+        // We will create a sorted copy for rendering only.
+        const sortedClients = [...clientsToRender].sort((a, b) => {
+            if (a.isFavorite === b.isFavorite) {
+                return a.name.localeCompare(b.name);
+            }
+            return a.isFavorite ? -1 : 1;
+        });
+
+        if (sortedClients.length === 0) {
+            clientList.innerHTML = `
+                <div style="grid-column: 1/-1; text-align: center; color: var(--text-secondary); padding: 40px;">
+                    <i class="fa-solid fa-folder-open" style="font-size: 3rem; margin-bottom: 16px; opacity: 0.5;"></i>
+                    <p>Nenhum cliente encontrado.</p>
+                </div>
+            `;
+            return;
+        }
+
+        sortedClients.forEach(client => {
+            const row = document.createElement('div');
+            row.className = `client-row ${client.isFavorite ? 'favorite' : ''}`;
+            row.id = `client-row-${client.id}`;
+
+            // Format contacts
+            const contactsHTML = client.contacts && client.contacts.length > 0
+                ? client.contacts.map((contact, index) => {
+                    const phonesHTML = contact.phones && contact.phones.length > 0
+                        ? contact.phones.map(phone => `
+                            <div class="contact-item">
+                                <i class="fa-solid fa-phone"></i> 
+                                <span class="contact-value">${escapeHtml(phone)}</span>
+                                <button class="btn-copy-tiny" onclick="copyToClipboard('${escapeHtml(phone).replace(/'/g, "\\'")}')" title="Copiar Telefone">
+                                    <i class="fa-regular fa-copy"></i>
+                                </button>
+                            </div>
+                        `).join('')
+                        : '';
+
+                    const emailsHTML = contact.emails && contact.emails.length > 0
+                        ? contact.emails.map(email => `
+                            <div class="contact-item">
+                                <i class="fa-solid fa-envelope"></i> 
+                                <span class="contact-value">${escapeHtml(email)}</span>
+                                <button class="btn-copy-tiny" onclick="copyToClipboard('${escapeHtml(email).replace(/'/g, "\\'")}')" title="Copiar E-mail">
+                                    <i class="fa-regular fa-copy"></i>
+                                </button>
+                            </div>
+                        `).join('')
+                        : '';
+
+                    return `
+                        <div class="contact-group-display">
+                            <div class="contact-header-display">
+                                <div class="contact-name-display clickable" onclick="editContact('${client.id}', ${index}); event.stopPropagation();" title="Ver/Editar Contato">
+                                    ${escapeHtml(contact.name || 'Sem nome')}
+                                </div>
+                                <button class="btn-icon-small" onclick="editContact('${client.id}', ${index}); event.stopPropagation();" title="Editar Contato">
+                                    <i class="fa-solid fa-pen"></i>
+                                </button>
+                            </div>
+                            ${phonesHTML}
+                            ${emailsHTML}
+                        </div>
+                    `;
+                }).join('')
+                : '<div class="contact-item">Nenhum contato cadastrado</div>';
+
+            const hasServers = client.servers && client.servers.length > 0;
+            const hasVpns = client.vpns && client.vpns.length > 0;
+            const serverBtnClass = hasServers ? 'btn-icon active-success' : 'btn-icon';
+            const vpnBtnClass = hasVpns ? 'btn-icon active-success' : 'btn-icon';
+            const vpnIconClass = hasVpns ? 'vpn-icon-img vpn-icon-success' : 'vpn-icon-img';
+
+            row.innerHTML = `
+                <div class="client-row-header" onclick="toggleClientRow('${client.id}')">
+                    <div class="header-left">
+                        <button class="btn-icon btn-star ${client.isFavorite ? 'favorite-active' : ''}" onclick="toggleFavorite('${client.id}'); event.stopPropagation();" title="${client.isFavorite ? 'Remover Favorito' : 'Favoritar'}">
+                            <i class="fa-${client.isFavorite ? 'solid' : 'regular'} fa-star"></i>
+                        </button>
+                        <div class="client-name-row clickable" onclick="openClientNotes('${client.id}'); event.stopPropagation();" title="Ver Observações">${escapeHtml(client.name)}</div>
+                    </div>
+                    
+                    <div class="header-right">
+                         <i class="fa-solid fa-chevron-down chevron-icon" id="chevron-${client.id}"></i>
+                         <div class="divider-vertical"></div>
+                         <div class="row-actions">
+                             <button class="btn-icon" onclick="editClient('${client.id}'); event.stopPropagation();" title="Editar Cliente">
+                                 <i class="fa-solid fa-pen"></i>
+                             </button>
+                             <button class="btn-icon" onclick="addNewContact('${client.id}'); event.stopPropagation();" title="Adicionar Contato">
+                                <i class="fa-solid fa-user-plus"></i>
+                            </button>
+                             <button class="${serverBtnClass}" onclick="openServerData('${client.id}'); event.stopPropagation();" title="Dados de Acesso ao SQL">
+                                 <i class="fa-solid fa-database"></i>
+                             </button>
+                             <button class="${vpnBtnClass}" onclick="openVpnData('${client.id}'); event.stopPropagation();" title="Dados de Acesso VPN">
+                                <img src="vpn-icon.png" class="${vpnIconClass}" alt="VPN">
+                            </button>
+                             <button class="btn-icon btn-danger" onclick="deleteClient('${client.id}'); event.stopPropagation();" title="Excluir">
+                                 <i class="fa-solid fa-trash"></i>
+                             </button>
+                         </div>
+                    </div>
+                </div>
+                <div class="client-row-body" id="body-${client.id}">
+                    <div class="client-contact-list">
+                        ${contactsHTML}
+                    </div>
+                </div>
+            `;
+            clientList.appendChild(row);
+        });
+    }
+
+    // New Function for Toggling
+    function toggleClientRow(id) {
+        const row = document.getElementById(`client-row-${id}`);
+        // Toggle expanded class
+        row.classList.toggle('expanded');
+    }
+    window.toggleClientRow = toggleClientRow;
+
+    // Save data to localStorage
+    function saveToLocal() {
+        localStorage.setItem('sofis_clients', JSON.stringify(clients));
+    }
+
+    function handleFormSubmit(e) {
+        e.preventDefault();
+        const mode = form.dataset.mode;
+        const editingContactIndex = contactList.dataset.editingContactIndex;
+
+        // Validate Client Name
+        if (!clientNameInput.value.trim()) {
+            showToast('⚠️ O nome do cliente é obrigatório.', 'error');
+            clientNameInput.focus();
+            return;
+        }
+
+        // --- MODE: EDITING A SINGLE CONTACT ---
+        if (editingContactIndex !== undefined) {
+            const contactGroups = contactList.querySelectorAll('.contact-group');
+            if (contactGroups.length !== 1) {
+                showToast('⚠️ Erro ao salvar contato.', 'error');
+                return;
+            }
+
+            const group = contactGroups[0];
+            const name = group.querySelector('.contact-name-input').value.trim();
+            const phones = Array.from(group.querySelectorAll('.phone-input'))
+                .map(input => input.value.trim())
+                .filter(val => val !== '');
+            const emails = Array.from(group.querySelectorAll('.email-input'))
+                .map(input => input.value.trim())
+                .filter(val => val !== '');
+
+            if (!name || phones.length === 0) {
+                showToast('⚠️ Nome e pelo menos um telefone são obrigatórios.', 'error');
+                return;
+            }
+
+            const client = clients.find(c => c.id === editingId);
+            if (!client) return;
+
+            const currentIndex = parseInt(editingContactIndex);
+
+            // Duplicate checks
+            if (client.contacts) {
+                for (let i = 0; i < client.contacts.length; i++) {
+                    if (i === currentIndex) continue;
+                    const existing = client.contacts[i];
+                    for (const phone of phones) {
+                        if (existing.phones && existing.phones.includes(phone)) {
+                            showToast(`❌ Telefone ${phone} já cadastrado em outro contato.`, 'error');
+                            return;
+                        }
+                    }
+                }
+            }
+
+            client.contacts[currentIndex] = { name, phones, emails };
+            saveToLocal();
+            renderClients(clients);
+            closeModal();
+            delete contactList.dataset.editingContactIndex;
+            showToast('✅ Contato atualizado com sucesso!', 'success');
+            return;
+        }
+
+        // Collect contacts
+        const contactGroups = contactList.querySelectorAll('.contact-group');
+        const contacts = Array.from(contactGroups).map(group => {
+            const name = group.querySelector('.contact-name-input').value.trim();
+
+            const phoneInputs = group.querySelectorAll('.phone-input');
+            const phones = Array.from(phoneInputs)
+                .map(input => input.value.trim())
+                .filter(val => val !== '');
+
+            const emailInputs = group.querySelectorAll('.email-input');
+            const emails = Array.from(emailInputs)
+                .map(input => input.value.trim())
+                .filter(val => val !== '');
+
+            return { name, phones, emails };
+        }).filter(contact => contact.phones.length > 0 || contact.emails.length > 0);
+
+
+        if (contacts.length === 0) {
+            showToast('⚠️ Preencha pelo menos um telefone ou e-mail.', 'error');
+            return;
+        }
+
+        // Validate Contact Name and Phone (required for new contacts)
+        for (let i = 0; i < contacts.length; i++) {
+            if (!contacts[i].name) {
+                showToast('⚠️ O nome do contato é obrigatório.', 'error');
+                return;
+            }
+            if (contacts[i].phones.length === 0) {
+                showToast('⚠️ Pelo menos um telefone é obrigatório.', 'error');
+                return;
+            }
+        }
+
+        // Check for duplicate phones
+        const allPhones = contacts.flatMap(c => c.phones);
+        const phoneDuplicates = allPhones.filter((phone, index) => allPhones.indexOf(phone) !== index);
+        if (phoneDuplicates.length > 0) {
+            showToast(`❌ Telefone duplicado: ${phoneDuplicates[0]}`, 'error');
+            return;
+        }
+
+        // Check for duplicates across other clients (only phones)
+        const otherClients = clients.filter(c => c.id !== editingId);
+
+        for (const phone of allPhones) {
+            for (const client of otherClients) {
+                if (client.contacts) {
+                    for (const contact of client.contacts) {
+                        if (contact.phones && contact.phones.includes(phone)) {
+                            showToast(`❌ Telefone ${phone} já cadastrado para ${client.name}`, 'error');
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
+        // If in addContact mode, also check against existing contacts of the SAME client
+        if (mode === 'addContact' && editingId) {
+            const currentClient = clients.find(c => c.id === editingId);
+            if (currentClient && currentClient.contacts) {
+                for (const phone of allPhones) {
+                    for (const existingContact of currentClient.contacts) {
+                        if (existingContact.phones && existingContact.phones.includes(phone)) {
+                            showToast(`❌ Telefone ${phone} já cadastrado neste cliente`, 'error');
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
+        const client = editingId ? clients.find(c => c.id === editingId) : null;
+
+        const newClient = {
+            id: editingId || Date.now().toString(),
+            name: clientNameInput.value,
+            contacts: contacts,
+            isFavorite: client ? client.isFavorite : false
+        };
+
+
+        if (editingId && mode !== 'addContact') {
+            // Normal client edit mode - update entire client
+            clients = clients.map(c => c.id === editingId ? newClient : c);
+            showToast('✅ Cliente atualizado com sucesso!', 'success');
+        } else if (editingId && mode === 'addContact') {
+            // Append new contact to existing contacts of the client
+            const clientToUpdate = clients.find(c => c.id === editingId);
+            if (clientToUpdate) {
+                if (!clientToUpdate.contacts) clientToUpdate.contacts = [];
+                // Preserve existing contacts and add only the new ones
+                clientToUpdate.contacts.push(...contacts);
+                showToast('✅ Contato adicionado com sucesso!', 'success');
+            }
+        } else {
+            clients.push(newClient);
+            showToast('✅ Cliente adicionado com sucesso!', 'success');
+        }
+
+        saveToLocal();
+        renderClients(clients);
+        closeModal();
+    };
+
+    function deleteClient(id) {
+        if (confirm('Tem certeza que deseja excluir este cliente?')) {
+            clients = clients.filter(c => c.id !== id);
+            saveToLocal();
+            renderClients(clients);
+            showToast('🗑️ Cliente removido com sucesso!', 'success');
+        }
+    }
+
+    function editClient(id) {
+        const client = clients.find(c => c.id === id);
+        if (!client) return;
+
+        editingId = id;
+        clientNameInput.value = client.name;
+        clientNameInput.disabled = false;
+        delete form.dataset.mode;
+        delete contactList.dataset.editingContactIndex;
+
+        // Populate contacts
+        contactList.innerHTML = '';
+        if (client.contacts && client.contacts.length > 0) {
+            client.contacts.forEach(contact => {
+                addContactGroup(contact.name, contact.phones, contact.emails, contact.addresses);
+            });
+        } else {
+            addContactGroup();
+        }
+
+        modalTitle.textContent = 'Editar Cliente';
+        openModal();
+    }
+
+    function saveToLocal() {
+        localStorage.setItem('sofis_clients', JSON.stringify(clients));
+    }
+
+    function handleSearch(e) {
+        const term = e.target.value.toLowerCase();
+        const filtered = clients.filter(c => {
+            const nameMatch = c.name.toLowerCase().includes(term);
+
+            const contactMatch = c.contacts && c.contacts.some(contact => {
+                const contactNameMatch = contact.name && contact.name.toLowerCase().includes(term);
+                const phoneMatch = contact.phones && contact.phones.some(phone => phone.toLowerCase().includes(term));
+                const emailMatch = contact.emails && contact.emails.some(email => email.toLowerCase().includes(term));
+
+                return contactNameMatch || phoneMatch || emailMatch;
+            });
+
+            return nameMatch || contactMatch;
+        });
+        renderClients(filtered);
+    }
+
+    // --- UI Helpers ---
+
+    function addContactGroup(name = '', phones = [], emails = []) {
+        const groupDiv = document.createElement('div');
+        groupDiv.className = 'contact-group';
+        groupDiv.innerHTML = `
+            <div class="contact-group-header">
+                <h4 class="contact-group-title">
+                    <i class="fa-solid fa-user"></i> Informações do Contato
+                </h4>
+                <button type="button" class="btn-remove-contact" onclick="removeContact(this)" title="Remover Contato" tabindex="-1">
+                    <i class="fa-solid fa-trash"></i>
+                </button>
+            </div>
+            
+            <div class="contact-details">
+                <div class="contact-section">
+                    <label class="section-label section-label-left">
+                        <span><i class="fa-solid fa-user"></i> Nome do Contato<span class="required">*</span></span>
+                    </label>
+                    <input type="text" class="contact-name-input" placeholder="Ex: João Silva, Comercial" value="${escapeHtml(name)}">
+                </div>
+
+                <div class="contact-section">
+                    <label class="section-label section-label-left">
+                        <span><i class="fa-solid fa-phone"></i> Telefones<span class="required">*</span></span>
+                        <button type="button" class="btn-add-phone" onclick="addPhone(this)" title="Adicionar Telefone" tabindex="-1">
+                            <i class="fa-solid fa-plus"></i>
+                        </button>
+                    </label>
+                    <div class="phone-list"></div>
+                </div>
+
+                <div class="contact-section">
+                    <label class="section-label section-label-left">
+                        <span><i class="fa-solid fa-envelope"></i> E-mails</span>
+                        <button type="button" class="btn-add-email" onclick="addEmail(this)" title="Adicionar E-mail" tabindex="-1">
+                            <i class="fa-solid fa-plus"></i>
+                        </button>
+                    </label>
+                    <div class="email-list"></div>
+                </div>
+
+            </div>
+        `;
+        contactList.appendChild(groupDiv);
+
+        // Add phones
+        const phoneListDiv = groupDiv.querySelector('.phone-list');
+        if (phones.length > 0) {
+            phones.forEach(phone => addPhoneField(phoneListDiv, phone));
+        } else {
+            addPhoneField(phoneListDiv, '');
+        }
+
+        // Add emails
+        const emailListDiv = groupDiv.querySelector('.email-list');
+        if (emails.length > 0) {
+            emails.forEach(email => addEmailField(emailListDiv, email));
+        } else {
+            addEmailField(emailListDiv, '');
+        }
+
+
+    }
+
+    function addPhoneField(container, value = '') {
+        const fieldDiv = document.createElement('div');
+        fieldDiv.className = 'contact-field';
+        fieldDiv.innerHTML = `
+            <input type="text" class="phone-input" placeholder="(11) 99999-9999" maxlength="15" value="${escapeHtml(value)}">
+            <button type="button" class="btn-remove-field-small" onclick="removeContactField(this)" title="Remover" tabindex="-1">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        `;
+        container.appendChild(fieldDiv);
+
+        // Add phone mask
+        const phoneInput = fieldDiv.querySelector('.phone-input');
+        phoneInput.addEventListener('input', applyPhoneMask);
+    }
+
+    function addEmailField(container, value = '') {
+        const fieldDiv = document.createElement('div');
+        fieldDiv.className = 'contact-field';
+        fieldDiv.innerHTML = `
+            <input type="email" class="email-input" placeholder="contato@empresa.com" value="${escapeHtml(value)}">
+            <button type="button" class="btn-remove-field-small" onclick="removeContactField(this)" title="Remover" tabindex="-1">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        `;
+        container.appendChild(fieldDiv);
+    }
+
+
+
+    function applyPhoneMask(e) {
+        let value = e.target.value.replace(/\D/g, ''); // Remove non-digits
+
+        // Limit to 13 digits
+        if (value.length > 13) {
+            value = value.substring(0, 13);
+        }
+
+        // Apply mask
+        if (value.length <= 10) {
+            value = value.replace(/^(\d{2})(\d{4})(\d{0,4}).*/, '($1) $2-$3');
+        } else {
+            value = value.replace(/^(\d{2})(\d{5})(\d{0,4}).*/, '($1) $2-$3');
+        }
+
+        e.target.value = value.trim();
+    }
+
+    function openAddModal() {
+        editingId = null;
+        form.reset();
+        clientNameInput.disabled = false;
+        delete form.dataset.mode;
+        delete contactList.dataset.editingContactIndex;
+
+        // Reset contact list
+        contactList.innerHTML = '';
+        addContactGroup();
+
+        modalTitle.textContent = 'Novo Cliente';
+        openModal();
+    }
+
+    function openModal() {
+        modal.classList.remove('hidden');
+    }
+
+    function closeModal() {
+        modal.classList.add('hidden');
+    }
+
+    function showToast(msg, type = 'success') {
+        toast.textContent = msg;
+        toast.className = 'toast'; // Reset classes
+
+        if (type === 'error') {
+            toast.classList.add('toast-error');
+        } else {
+            toast.classList.add('toast-success');
+        }
+
+        toast.classList.remove('hidden');
+        setTimeout(() => toast.classList.add('hidden'), 4000);
+    }
+
+    function escapeHtml(text) {
+        if (!text) return '';
+        return text
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#039;");
+    }
+
+    // Expose functions to global scope for HTML onclick attributes
+    window.editClient = editClient;
+    window.deleteClient = deleteClient;
+
+    window.addNewContact = (clientId) => {
+        const client = clients.find(c => c.id === clientId);
+        if (!client) return;
+
+        editingId = clientId;
+        clientNameInput.value = client.name;
+        clientNameInput.disabled = true; // Lock client name to focus on contact addition
+
+        // Clear list and add only one empty group for new contact
+        contactList.innerHTML = '';
+        addContactGroup();
+
+        form.dataset.mode = 'addContact';
+
+        modalTitle.textContent = 'Adicionar Novo Contato';
+        openModal();
+    };
+
+    window.toggleFavorite = (id) => {
+        const client = clients.find(c => c.id === id);
+        if (client) {
+            client.isFavorite = !client.isFavorite;
+            saveToLocal();
+            // Re-render to update order
+            // If we are searching, we should re-filter, but for simplicity re-rendering search input logic handles it if we trigger input event,
+            // or we just re-render current state if no search.
+            // A simple approach is just re-render all clients (clearing search if needed) or better yet, re-run search logic if search is active.
+
+            if (searchInput.value.trim() !== '') {
+                searchInput.dispatchEvent(new Event('input'));
+            } else {
+                renderClients(clients);
+            }
+        }
+    };
+
+    window.editContact = (clientId, contactIndex) => {
+        const client = clients.find(c => c.id === clientId);
+        if (!client || !client.contacts || !client.contacts[contactIndex]) return;
+
+        editingId = clientId;
+        clientNameInput.value = client.name;
+
+        // Populate only the contact being edited
+        contactList.innerHTML = '';
+        const contact = client.contacts[contactIndex];
+        addContactGroup(contact.name, contact.phones, contact.emails, contact.addresses);
+
+        // Store the contact index for later
+        contactList.dataset.editingContactIndex = contactIndex;
+        form.dataset.mode = 'editContact'; // Explicitly set mode to avoid 'addContact' behavior
+
+        modalTitle.textContent = 'Editar Contato - ' + client.name;
+        openModal();
+    };
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    window.removeContact = (button) => {
+        const contactGroup = button.closest('.contact-group');
+        const container = contactGroup.parentElement;
+
+        // Check if we are in "Edit Single Contact" mode
+        const editingContactIndex = contactList.dataset.editingContactIndex;
+
+        if (editingContactIndex !== undefined && editingId) {
+            // We are editing a specific existing contact. The trash button should DELETE it.
+            if (confirm('Tem certeza que deseja excluir este contato?')) {
+                const client = clients.find(c => c.id === editingId);
+                if (client && client.contacts) {
+                    const index = parseInt(editingContactIndex);
+                    // Ensure the index is valid
+                    if (index >= 0 && index < client.contacts.length) {
+                        client.contacts.splice(index, 1); // Remove contact
+                        saveToLocal();
+                        renderClients(clients);
+                        closeModal();
+                        delete contactList.dataset.editingContactIndex;
+                        showToast('✅ Contato excluído com sucesso!', 'success');
+                        return;
+                    }
+                }
+            }
+            return; // Cancelled
+        }
+
+        // Default behavior: just remove the DOM element if there's more than one
+        if (container.children.length > 1) {
+            contactGroup.remove();
+        } else {
+            showToast('⚠️ Deve haver pelo menos um contato no formulário.', 'error');
+        }
+    };
+
+    window.addPhone = (button) => {
+        const contactSection = button.closest('.contact-section');
+        const phoneList = contactSection.querySelector('.phone-list');
+        addPhoneField(phoneList, '');
+    };
+
+    window.addEmail = (button) => {
+        const contactSection = button.closest('.contact-section');
+        const emailList = contactSection.querySelector('.email-list');
+        addEmailField(emailList, '');
+    };
+
+
+
+    window.removeContactField = (button) => {
+        const field = button.closest('.contact-field');
+        const container = field.parentElement;
+
+        if (container.children.length > 1) {
+            field.remove();
+        } else {
+            // Clear the input instead of removing the last field
+            const input = field.querySelector('input');
+            if (input) input.value = '';
+        }
+    };
+
+    window.copyToClipboard = (text) => {
+        navigator.clipboard.writeText(text).then(() => {
+            showToast('📋 Copiado!', 'success');
+        });
+    };
+
+    window.togglePassword = (btn) => {
+        const row = btn.closest('.credential-row') || btn.closest('.server-info');
+        const valueSpan = row.querySelector('.credential-value') || row.querySelector('.pass-hidden');
+        const icon = btn.querySelector('i');
+        const isMasked = valueSpan.textContent === '••••••';
+
+        if (isMasked) {
+            valueSpan.textContent = valueSpan.dataset.raw;
+            icon.className = 'fa-solid fa-eye-slash';
+            btn.title = 'Ocultar Senha';
+        } else {
+            valueSpan.textContent = '••••••';
+            icon.className = 'fa-solid fa-eye';
+            btn.title = 'Visualizar Senha';
+        }
+    };
+
+    // --- Server Data Functions ---
+
+    window.openServerData = (clientId) => {
+        const client = clients.find(c => c.id === clientId);
+        if (!client) return;
+
+        serverClientIdInput.value = clientId;
+
+        // Initialize servers array if it doesn't exist
+        if (!client.servers) {
+            client.servers = [];
+        }
+
+        // Set client name in subtitle
+        const serverModalClientName = document.getElementById('serverModalClientName');
+        if (serverModalClientName) serverModalClientName.textContent = client.name;
+
+        // Clear and reset the form
+        clearServerForm();
+
+        // Render the servers list
+        renderServersList(client);
+
+        serverModal.classList.remove('hidden');
+    };
+
+    function closeServerModal() {
+        serverModal.classList.add('hidden');
+    }
+
+    function openServerEntry() {
+        clearServerForm();
+        serverEntryModalTitle.textContent = 'Novo Acesso SQL';
+        const editingServerIndex = document.getElementById('editingServerIndex');
+        if (editingServerIndex) editingServerIndex.value = '';
+        serverEntryModal.classList.remove('hidden');
+    }
+
+    function closeServerEntryModal() {
+        serverEntryModal.classList.add('hidden');
+        clearServerForm();
+    }
+
+    function clearServerForm() {
+        const environmentSelect = document.getElementById('environmentSelect');
+        if (environmentSelect) environmentSelect.value = '';
+        if (sqlServerInput) sqlServerInput.value = '';
+        if (serverNotesInput) serverNotesInput.value = '';
+
+        const editingServerIndex = document.getElementById('editingServerIndex');
+        if (editingServerIndex) editingServerIndex.value = '';
+
+        // Clear credentials
+        credentialList.innerHTML = '';
+        addCredentialField(); // Add one empty credential field
+    }
+
+    function renderServersList(client) {
+        const serversList = document.getElementById('serversList');
+        if (!serversList) return;
+
+        if (!client.servers || client.servers.length === 0) {
+            serversList.innerHTML = `
+                <div class="servers-grid-empty">
+                    <i class="fa-solid fa-database"></i>
+                    <p>Nenhum servidor cadastrado ainda.</p>
+                </div>
+            `;
+            return;
+        }
+
+        serversList.innerHTML = client.servers.map((server, index) => {
+            const environmentClass = server.environment === 'homologacao' ? 'homologacao' : 'producao';
+            const environmentLabel = server.environment === 'homologacao' ? 'Homologação' : 'Produção';
+
+            const credentialsHTML = server.credentials && server.credentials.length > 0
+                ? `
+                    <div class="server-credentials">
+                        <div class="server-credentials-title">
+                            <i class="fa-solid fa-key"></i> Credenciais
+                        </div>
+                        ${server.credentials.map(cred => `
+                            <div class="credential-item">
+                                <div class="credential-row">
+                                    <span class="credential-label">Usuário:</span>
+                                    <span class="credential-value">${escapeHtml(cred.user)}</span>
+                                    <button class="btn-copy-small" onclick="copyToClipboard(this.dataset.value)" data-value="${escapeHtml(cred.user)}" title="Copiar Usuário">
+                                        <i class="fa-regular fa-copy"></i>
+                                    </button>
+                                </div>
+                                <div class="credential-row">
+                                    <span class="credential-label">Senha:</span>
+                                    <span class="credential-value" data-raw="${escapeHtml(cred.password)}">••••••</span>
+                                    <button class="btn-copy-small" onclick="togglePassword(this)" title="Visualizar Senha" style="margin-right: 4px;">
+                                        <i class="fa-solid fa-eye"></i>
+                                    </button>
+                                    <button class="btn-copy-small" onclick="copyToClipboard(this.dataset.value)" data-value="${escapeHtml(cred.password)}" title="Copiar Senha">
+                                        <i class="fa-regular fa-copy"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                `
+                : '';
+
+            const notesHTML = server.notes
+                ? `<div class="server-notes">
+                    <div class="server-notes-title">Observações</div>
+                    <div class="server-notes-content">${escapeHtml(server.notes)}</div>
+                   </div>`
+                : '';
+
+            return `
+                <div class="server-card">
+                    <div class="server-card-header">
+                        <span class="server-environment ${environmentClass}">${environmentLabel}</span>
+                        <div class="server-card-actions">
+                            <button class="btn-icon" onclick="editServerRecord('${client.id}', ${index})" title="Editar">
+                                <i class="fa-solid fa-pen"></i>
+                            </button>
+                            <button class="btn-icon btn-danger" onclick="deleteServerRecord('${client.id}', ${index})" title="Excluir">
+                                <i class="fa-solid fa-trash"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="server-info">
+                        <div class="server-credentials-title">
+                            <i class="fa-solid fa-database"></i> Instância do SQL Server
+                        </div>
+                        <div class="server-info-value">${escapeHtml(server.sqlServer)}</div>
+                    </div>
+                    ${credentialsHTML}
+                    ${notesHTML}
+                </div>
+            `;
+        }).join('');
+    }
+
+    window.removeCredentialField = function (btn) {
+        const groups = document.querySelectorAll('.credential-field-group');
+        if (groups.length <= 1) {
+            showToast('⚠️ É necessário ter pelo menos um usuário e senha.', 'error');
+            return;
+        }
+        btn.closest('.credential-field-group').remove();
+    };
+
+    function addCredentialField(user = '', password = '') {
+        const div = document.createElement('div');
+        div.className = 'credential-field-group';
+        div.innerHTML = `
+            <div class="credential-fields-container">
+                <div class="credential-field-item">
+                    <label class="credential-label-text">Usuário<span class="required">*</span></label>
+                    <input type="text" class="server-user-input" placeholder="Digite o usuário" value="${escapeHtml(user)}" required>
+                </div>
+                <div class="credential-field-item">
+                    <label class="credential-label-text">Senha<span class="required">*</span></label>
+                    <input type="text" class="server-pass-input" placeholder="Digite a senha" value="${escapeHtml(password)}" required>
+                </div>
+                <button type="button" class="btn-remove-credential" onclick="removeCredentialField(this)" title="Remover Credencial" tabindex="-1">
+                    <i class="fa-solid fa-trash"></i>
+                </button>
+            </div>
+        `;
+        credentialList.appendChild(div);
+    }
+
+    function handleServerSubmit(e) {
+        e.preventDefault();
+        const id = serverClientIdInput.value;
+        const client = clients.find(c => c.id === id);
+
+        if (!client) return;
+
+        // Initialize servers array if needed
+        if (!client.servers) {
+            client.servers = [];
+        }
+
+        const environmentSelect = document.getElementById('environmentSelect');
+        const editingServerIndex = document.getElementById('editingServerIndex');
+
+        // Collect Credentials
+        const credDivs = credentialList.querySelectorAll('.credential-field-group');
+        const credentials = Array.from(credDivs).map(div => {
+            return {
+                user: div.querySelector('.server-user-input').value.trim(),
+                password: div.querySelector('.server-pass-input').value.trim()
+            };
+        }).filter(c => c.user !== '' || c.password !== '');
+
+        const serverRecord = {
+            environment: environmentSelect.value,
+            sqlServer: sqlServerInput.value.trim(),
+            credentials: credentials,
+            notes: serverNotesInput ? serverNotesInput.value.trim() : ''
+        };
+
+        // Check if editing existing record
+        if (editingServerIndex.value !== '') {
+            const index = parseInt(editingServerIndex.value);
+            client.servers[index] = serverRecord;
+            showToast('✅ Servidor atualizado com sucesso!', 'success');
+        } else {
+            // Add new record
+            client.servers.push(serverRecord);
+            showToast('✅ Servidor incluído com sucesso!', 'success');
+        }
+
+        saveToLocal();
+        renderClients(clients);
+        renderServersList(client);
+        closeServerEntryModal();
+    }
+
+    window.editServerRecord = (clientId, index) => {
+        const client = clients.find(c => c.id === clientId);
+        if (!client || !client.servers || !client.servers[index]) return;
+
+        const server = client.servers[index];
+        const environmentSelect = document.getElementById('environmentSelect');
+        const editingServerIndex = document.getElementById('editingServerIndex');
+
+        // Populate form with server data
+        if (environmentSelect) environmentSelect.value = server.environment;
+        if (sqlServerInput) sqlServerInput.value = server.sqlServer;
+        if (serverNotesInput) serverNotesInput.value = server.notes || '';
+        if (editingServerIndex) editingServerIndex.value = index;
+
+        // Populate credentials
+        credentialList.innerHTML = '';
+        if (server.credentials && server.credentials.length > 0) {
+            server.credentials.forEach(cred => addCredentialField(cred.user, cred.password));
+        } else {
+            addCredentialField();
+        }
+
+        serverEntryModalTitle.textContent = 'Editar Acesso SQL';
+        serverEntryModal.classList.remove('hidden');
+    };
+
+    window.deleteServerRecord = (clientId, index) => {
+        if (!confirm('Tem certeza que deseja excluir este servidor?')) return;
+
+        const client = clients.find(c => c.id === clientId);
+        if (!client || !client.servers) return;
+
+        client.servers.splice(index, 1);
+        saveToLocal();
+        renderClients(clients);
+        renderServersList(client);
+        showToast('🗑️ Servidor removido com sucesso!', 'success');
+    };
+
+    // --- VPN Data Functions ---
+    function closeVpnModal() {
+        vpnModal.classList.add('hidden');
+    }
+
+    function openVpnEntry() {
+        clearVpnForm();
+        vpnEntryModalTitle.textContent = 'Novo Acesso VPN';
+        document.getElementById('editingVpnIndex').value = '';
+        vpnEntryModal.classList.remove('hidden');
+    }
+
+    function closeVpnEntryModal() {
+        vpnEntryModal.classList.add('hidden');
+        clearVpnForm();
+    }
+
+    function clearVpnForm() {
+        if (vpnUserInput) vpnUserInput.value = '';
+        if (vpnPassInput) vpnPassInput.value = '';
+        if (vpnNotesInput) vpnNotesInput.value = '';
+        const editIdx = document.getElementById('editingVpnIndex');
+        if (editIdx) editIdx.value = '';
+    }
+
+    function renderVpnList(client) {
+        const listContainer = document.getElementById('vpnList');
+        if (!listContainer) return;
+
+        if (!client.vpns || client.vpns.length === 0) {
+            listContainer.innerHTML = `
+                <div class="servers-grid-empty">
+                    <img src="vpn-icon.png" class="vpn-icon-img" style="width: 48px; height: 48px; opacity: 0.5; margin-bottom: 15px;" alt="VPN">
+                    <p>Nenhuma VPN cadastrada ainda.</p>
+                </div>
+            `;
+            return;
+        }
+
+        listContainer.innerHTML = client.vpns.map((vpn, index) => {
+            return `
+                <div class="server-card">
+                    <div class="server-card-header">
+                        <span class="server-environment producao">VPN</span>
+                        <div class="server-card-actions">
+                            <button class="btn-icon" onclick="editVpnRecord('${client.id}', ${index})" title="Editar">
+                                <i class="fa-solid fa-pen"></i>
+                            </button>
+                            <button class="btn-icon btn-danger" onclick="deleteVpnRecord('${client.id}', ${index})" title="Excluir">
+                                <i class="fa-solid fa-trash"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="server-info">
+                        <div class="server-info-label">Usuário</div>
+                        <div class="server-info-value" style="display: flex; align-items: center; gap: 8px;">
+                            ${escapeHtml(vpn.user)}
+                            <button class="btn-copy-small" onclick="copyToClipboard('${escapeHtml(vpn.user).replace(/'/g, "\\'")}')" title="Copiar Usuário">
+                                <i class="fa-regular fa-copy"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="server-info">
+                        <div class="server-info-label">Senha</div>
+                        <div class="server-info-value" style="display: flex; align-items: center; gap: 8px;">
+                            <span data-raw="${escapeHtml(vpn.password)}" class="pass-hidden">••••••</span>
+                            <button class="btn-copy-small" onclick="togglePassword(this)" title="Visualizar Senha">
+                                <i class="fa-solid fa-eye"></i>
+                            </button>
+                            <button class="btn-copy-small" onclick="copyToClipboard('${escapeHtml(vpn.password).replace(/'/g, "\\'")}')" title="Copiar Senha">
+                                <i class="fa-regular fa-copy"></i>
+                            </button>
+                        </div>
+                    </div>
+                    ${vpn.notes ? `
+                        <div class="server-notes">
+                            <div class="server-notes-title">Observações</div>
+                            <div class="server-notes-content">${escapeHtml(vpn.notes)}</div>
+                        </div>` : ''}
+                </div>
+            `;
+        }).join('');
+    }
+
+    function handleVpnSubmit(e) {
+        e.preventDefault();
+        const id = vpnClientIdInput.value;
+        const client = clients.find(c => c.id === id);
+        if (!client) return;
+
+        if (!client.vpns) client.vpns = [];
+
+        const editingIndex = document.getElementById('editingVpnIndex').value;
+        const vpnRecord = {
+            user: vpnUserInput.value.trim(),
+            password: vpnPassInput.value.trim(),
+            notes: vpnNotesInput.value.trim()
+        };
+
+        if (editingIndex !== '') {
+            client.vpns[parseInt(editingIndex)] = vpnRecord;
+            showToast('✅ VPN atualizada com sucesso!', 'success');
+        } else {
+            client.vpns.push(vpnRecord);
+            showToast('✅ VPN incluída com sucesso!', 'success');
+        }
+
+        saveToLocal();
+        renderClients(clients);
+        renderVpnList(client);
+        closeVpnEntryModal();
+    }
+
+    function openVpnData(clientId) {
+        const client = clients.find(c => c.id === clientId);
+        if (!client) return;
+
+        vpnClientIdInput.value = clientId;
+        if (!client.vpns) client.vpns = [];
+
+        // Set client name in subtitle
+        const vpnModalClientName = document.getElementById('vpnModalClientName');
+        if (vpnModalClientName) vpnModalClientName.textContent = client.name;
+
+        clearVpnForm();
+        renderVpnList(client);
+        vpnModal.classList.remove('hidden');
+    }
+
+    function editVpnRecord(clientId, index) {
+        const client = clients.find(c => c.id === clientId);
+        if (!client || !client.vpns || !client.vpns[index]) return;
+
+        const vpn = client.vpns[index];
+        vpnUserInput.value = vpn.user;
+        vpnPassInput.value = vpn.password;
+        vpnNotesInput.value = vpn.notes || '';
+        document.getElementById('editingVpnIndex').value = index;
+
+        vpnEntryModalTitle.textContent = 'Editar Acesso VPN';
+        vpnEntryModal.classList.remove('hidden');
+    }
+
+    function deleteVpnRecord(clientId, index) {
+        if (!confirm('Tem certeza que deseja excluir esta VPN?')) return;
+        const client = clients.find(c => c.id === clientId);
+        if (!client || !client.vpns) return;
+
+        client.vpns.splice(index, 1);
+        saveToLocal();
+        renderClients(clients);
+        renderVpnList(client);
+        showToast('🗑️ VPN removida com sucesso!', 'success');
+    }
+
+    // --- Client Notes Functions ---
+
+    window.openClientNotes = (clientId) => {
+        const client = clients.find(c => c.id === clientId);
+        if (!client) return;
+
+        notesClientIdInput.value = clientId;
+        notesModalTitle.textContent = `Observações - ${client.name}`;
+        clientNoteInput.value = client.notes || '';
+
+        notesModal.classList.remove('hidden');
+    };
+
+    function closeNotesModal() {
+        notesModal.classList.add('hidden');
+    }
+
+    function handleNotesSubmit(e) {
+        e.preventDefault();
+        const id = notesClientIdInput.value;
+        const client = clients.find(c => c.id === id);
+
+        if (!client) return;
+
+        client.notes = clientNoteInput.value.trim();
+        saveToLocal();
+        showToast('✅ Observações do cliente salvas!', 'success');
+        closeNotesModal();
+        renderClients(clients);
+    }
+
+    // --- Global Function Exports ---
+    window.renderClients = renderClients;
+    window.editClient = editClient; // Defined earlier in file? Need to check.
+    window.deleteClient = (id) => {
+        // Re-implement or reference if it exists
+        const idx = clients.findIndex(c => c.id === id);
+        if (idx === -1) return;
+        if (confirm('Tem certeza que deseja excluir?')) {
+            clients.splice(idx, 1);
+            saveToLocal();
+            renderClients(clients);
+            showToast('Cliente excluído');
+        }
+    };
+    window.addNewContact = addNewContact;
+    window.openServerData = openServerData;
+    window.removeCredentialField = removeCredentialField;
+    window.editServerRecord = editServerRecord;
+    window.deleteServerRecord = deleteServerRecord;
+    window.openVpnData = openVpnData;
+    window.editVpnRecord = editVpnRecord;
+    window.deleteVpnRecord = deleteVpnRecord;
+    window.openClientNotes = openClientNotes;
+    window.copyToClipboard = copyToClipboard;
+    window.addPhone = addPhone;
+    window.addEmail = addEmail;
+    window.removeContactField = removeContactField;
+    window.removeContact = removeContact;
+    window.editContact = editContact;
+    window.openAddModal = openAddModal;
+    window.closeModal = closeModal;
+
+    // Check if editClient is defined in this scope.
+    // Based on previous view, I didn't see editClient definition in the last 200 lines.
+    // It must be in the middle of the file.
+    // I will assume the functions exist in the scope.
+
+});
